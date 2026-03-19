@@ -1,0 +1,8 @@
+scipy
+numpy
+pandas
+recpack
+lightgbm
+sympy
+scikit-learn
+matplotlib
