@@ -6,6 +6,7 @@ import warnings
 import matplotlib.pyplot as plt
 
 from recpack.datasets import Dataset
+from recpack.pipelines import GridSearchInfo
 from recpack.preprocessing.filters import MinItemsPerUser, MinUsersPerItem
 from recpack.scenarios import StrongGeneralization, WeakGeneralization
 import recpack.pipelines as pipelines
@@ -70,11 +71,12 @@ def scores2recommendations(
     return df_recos
 
 
-def analyze_models():
+def analyze_models(tune_hyperparams = False):
     """
     computes metrics for a set of recommendation models and plots them on a bar chart
     recommendation models: Popularity, ItemKNN, EASE, SVD, NMF
     metrics: Precision@10, Recall@10, NDCG@10
+    :param tune_hyperparams: tune hyperparameters for recommendation models using gridsearch if true, else use previously optimized values
     """
     dataset = Movies(path="data", filename="ratings_train.csv")
 
@@ -83,13 +85,22 @@ def analyze_models():
 
     X = dataset.load()
 
-    strong_scenario = StrongGeneralization(frac_users_train=0.8, frac_interactions_in=0.8, seed=42)
+    strong_scenario = StrongGeneralization(frac_users_train=0.8, frac_interactions_in=0.8, validation=True ,seed=42)
     strong_scenario.split(X)
 
     pipeline_builder_strong = pipelines.PipelineBuilder()
     pipeline_builder_strong.set_data_from_scenario(strong_scenario)
+    pipeline_builder_strong.set_optimisation_metric('NDCGK', 10)
+
+
     pipeline_builder_strong.add_algorithm('Popularity', params={'K':10})
-    pipeline_builder_strong.add_algorithm('ItemKNN', params={'K':10})
+
+    if tune_hyperparams:
+        k_itemKNN = [(1 + x) * 5 for x in range(40)]
+        pipeline_builder_strong.add_algorithm('ItemKNN', optimisation_info=GridSearchInfo({'K': k_itemKNN}))
+    else:
+        pipeline_builder_strong.add_algorithm('ItemKNN', params={'K':10})
+
     pipeline_builder_strong.add_algorithm('EASE')
 
     pipeline_builder_strong.add_metric('PrecisionK', 10)
@@ -99,13 +110,28 @@ def analyze_models():
     pipeline_strong = pipeline_builder_strong.build()
     pipeline_strong.run()
 
+
     weak_scenario = WeakGeneralization(frac_data_in=0.8,validation=True, seed=42)
     weak_scenario.split(X)
 
     pipeline_builder_weak = pipelines.PipelineBuilder()
     pipeline_builder_weak.set_data_from_scenario(weak_scenario)
-    pipeline_builder_weak.add_algorithm('SVD', params={'seed':42, 'num_components': 100})
-    pipeline_builder_weak.add_algorithm('NMF', params={'seed':42,'num_components': 20, 'alpha': 0.001})
+    pipeline_builder_weak.set_optimisation_metric('NDCGK', 10)
+
+
+    if tune_hyperparams:
+        # NFM takes a very long time to tune, 20x20 combinations of hyperparameters to test
+        NMF_comp = [50 + x * 5 for x in range(21)] # [50 - 150]
+        NMF_alpha = [(1 + x) * 0.001 for x in range(20)] # [0.001 - 0.02]
+        pipeline_builder_weak.add_algorithm('NMF', params={'seed': 42}, optimisation_info=GridSearchInfo({'num_components': NMF_comp, 'alpha': NMF_alpha}))
+
+        SVD_comp = [50 + x * 5 for x in range(21)] # [50 - 150]
+        pipeline_builder_weak.add_algorithm('SVD', params={'seed': 42}, optimisation_info=GridSearchInfo({'num_components': SVD_comp}))
+
+    else:
+        pipeline_builder_weak.add_algorithm('SVD', params={'seed':42, 'num_components': 80})
+        pipeline_builder_weak.add_algorithm('NMF', params={'seed':42,'num_components': 115, 'alpha': 0.007})
+
 
     pipeline_builder_weak.add_metric('PrecisionK', 10)
     pipeline_builder_weak.add_metric('RecallK', 10)
@@ -228,7 +254,12 @@ def generate_recommendations():
     final_df.to_csv("data/ratings_test.csv", index=False)
 
 def main():
-    analyze_models()
+
+    # when set to False, uses values obtained from previously running hyperparameter tuning (hardcoded)
+    # when set to True, preforms gridsearch to optimize hyperparameters (takes a long time)
+    optimize_hyperparam = False
+
+    analyze_models(optimize_hyperparam)
     plot_fitting_time()
     generate_recommendations()
     return 0
